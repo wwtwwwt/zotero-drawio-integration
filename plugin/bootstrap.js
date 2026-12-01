@@ -52,6 +52,35 @@ function onMainWindowLoad({ window }) {
   };
   tabs.tabHooks.refocus[TAB_TYPE] = focusDiagram;
   tabs.tabHooks.focusFirst[TAB_TYPE] = focusDiagram;
+  const editSession = () => {
+    const tab = tabs._getTab(tabs.selectedID).tab;
+    const session = tab?.type === TAB_TYPE && sessions.get(tab.data.itemID);
+    return session?.window === window && session.ownsEditCommands() ? session : null;
+  };
+  const commands = ["cmd_cut", "cmd_copy", "cmd_paste", "cmd_delete", "cmd_selectAll", "cmd_undo", "cmd_redo"];
+  // Gecko may choose a native text controller ahead of the window controller
+  // as focus moves between a selected shape, its typing shim and the sidebar.
+  const originalUpdateCommand = window.goUpdateCommand;
+  const originalDoCommand = window.goDoCommand;
+  const updateCommand = function (command) {
+    const session = commands.includes(command) && editSession();
+    if (!session) return originalUpdateCommand.call(this, command);
+    window.goSetCommandEnabled(command, session.editCommand("can-edit", command.slice(4)));
+  };
+  const doCommand = function (command) {
+    const session = commands.includes(command) && editSession();
+    if (!session) return originalDoCommand.call(this, command);
+    session.runEditCommand(command.slice(4));
+  };
+  window.goUpdateCommand = updateCommand;
+  window.goDoCommand = doCommand;
+  const selectAll = window.ZoteroPane.selectAll;
+  const selectAllInTab = function () {
+    const session = editSession();
+    if (session) session.runEditCommand("selectAll");
+    else selectAll.apply(this, arguments);
+  };
+  window.ZoteroPane.selectAll = selectAllInTab;
   tabs.tabHooks.getTitle[TAB_TYPE] = tab => {
     const item = Zotero.Items.get(tab.data.itemID);
     return item?.getField("title") || item?.attachmentFilename || tab.title;
@@ -63,6 +92,9 @@ function onMainWindowLoad({ window }) {
     return sessions.has(item.id);
   };
   const removeHooks = () => {
+    if (window.goUpdateCommand === updateCommand) window.goUpdateCommand = originalUpdateCommand;
+    if (window.goDoCommand === doCommand) window.goDoCommand = originalDoCommand;
+    if (window.ZoteroPane?.selectAll === selectAllInTab) window.ZoteroPane.selectAll = selectAll;
     removeUI();
     if (tabs.getState === getState) tabs.getState = originalState;
     delete tabs.tabHooks.refocus[TAB_TYPE];

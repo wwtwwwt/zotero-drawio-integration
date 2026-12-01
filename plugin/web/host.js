@@ -75,6 +75,8 @@ window.addEventListener("message", (event) => {
     if (typeof message.xml === "string") sendToPlugin(message.event, message.xml);
   } else if (message.event === "library-request") {
     sendToPlugin("library-request", JSON.stringify(message));
+  } else if (message.event === "diagram-export") {
+    sendToPlugin("export", event.data);
   } else if (message.event === "library-open" && typeof message.link === "string") {
     sendToPlugin("library-open", JSON.stringify(message));
   }

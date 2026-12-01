@@ -387,10 +387,42 @@ async function testDiagramAttachments() {
         if (accel) keyboard.keyup(modifierEvent, modifierFlags);
       }
     };
+    const setClipboard = Zotero.Utilities.Internal.copyTextToClipboard;
+    const getClipboard = () => Zotero.Utilities.Internal.getClipboard("text/plain");
+    const editMenu = command => window.document.getElementById("menu_" + command);
+    const checkNativeMenu = async () => {
+      setClipboard("clipboard before menu copy");
+      // Opening the native Edit menu runs this update before dispatching a command.
+      window.goUpdateGlobalEditMenuItems(true);
+      assert(!editMenu("copy").disabled && !editMenu("paste").disabled,
+        "Zotero's Edit menu disabled copy/paste despite a selected shape");
+      editMenu("copy").doCommand();
+      assert(getClipboard()?.includes("<mxGraphModel"), "Native menu copy did not write a diagram to the clipboard");
+      editMenu("paste").doCommand();
+      await until(() => cells().length === 2, "Native edit commands did not paste the selected paper");
+      graph.removeCells(graph.getSelectionCells());
+      graph.setSelectionCell(paperOnly);
+    };
     paperResult.focus();
-    keyPress("c", "KeyC", 67, true);
-    await Zotero.Promise.delay(25);
-    assert(!editorDoc.activeElement?.isContentEditable, "Copy left focus in the temporary clipboard control");
+    await checkNativeMenu();
+    graph.container.focus();
+    libraryTab.ui.updateTypingShim();
+    assert(editorDoc.activeElement === libraryTab.ui.typingShim, "The selected shape did not focus its typing shim");
+    await checkNativeMenu();
+    const copyCommand = window.document.getElementById("cmd_copy");
+    graph.clearSelection();
+    await until(() => copyCommand.getAttribute("disabled") === "true", "The system copy command stayed enabled without a selection");
+    graph.setSelectionCell(paperOnly);
+    await until(() => !copyCommand.hasAttribute("disabled"), "The system copy command did not re-enable on selection");
+    await log("PASS native Edit menu enablement, clipboard output and paste from sidebar and selected shape");
+    await testDiagramExports(libraryTab, assert, until, log);
+    paperResult.focus();
+    for (let repeat = 0; repeat < 4; repeat++) {
+      setClipboard("clipboard before shortcut " + repeat);
+      keyPress("c", "KeyC", 67, true);
+      assert(getClipboard()?.includes("<mxGraphModel"), "Copy shortcut did not replace the clipboard");
+      assert(!editorDoc.activeElement?.isContentEditable, "Copy left focus in the temporary clipboard control");
+    }
     const sidebarControl = panel.querySelector('[data-paper-key="' + article.key + '"] > button');
     sidebarControl.focus();
     keyPress("v", "KeyV", 86, true);
@@ -513,6 +545,13 @@ async function testDiagramAttachments() {
     rightText.dispatchEvent(new libraryTab.editor.Event("change", { bubbles: true }));
     assert(detached.value.getAttribute("label").includes("Its second line") &&
       note.getNote().includes("Second paragraph"), "Editing the copy did not remain local to the diagram");
+    rightText.focus();
+    rightText.select();
+    keyPress("c", "KeyC", 67, true);
+    assert(getClipboard() === rightText.value, "The inspector did not copy text while a shape was selected");
+    graph.container.focus();
+    keyPress("c", "KeyC", 67, true);
+    assert(getClipboard()?.includes("Its second line"), "Returning from the inspector did not re-enable shape copy");
 
     const geometry = paper.geometry;
     const edge = graph.insertEdge(graph.getDefaultParent(), null, "", paper, detached);
@@ -730,5 +769,84 @@ async function testDiagramAttachments() {
   } finally {
     Services.obs.removeObserver(networkObserver, "http-on-modify-request");
     await log("DONE");
+  }
+}
+
+async function testDiagramExports({ session, editor, ui }, assert, until, log) {
+  const dialog = () => Array.from(editor.document.querySelectorAll(".geDialog")).at(-1);
+  const originalPicker = chooseDiagramExportPath;
+  const originalExport = exportDiagram;
+  let operation;
+  let cancel = false;
+  chooseDiagramExportPath = async (_window, name) => cancel ? null : PathUtils.join(Zotero.Profile.dir, name);
+  exportDiagram = (...args) => {
+    operation = originalExport(...args);
+    return operation.catch(() => {}); // The test awaits the original exception below.
+  };
+  async function choose(action, destination, filename) {
+    operation = null;
+    ui.actions.get(action).funct();
+    const options = await until(() => dialog()?.querySelector(".gePrimaryBtn"), "Missing " + action + " options");
+    options.click();
+    const select = await until(() => dialog()?.querySelector("select option[value='download']")?.parentElement,
+      action + " did not produce an export");
+    dialog().querySelector("input:not([type=checkbox])").value = filename;
+    select.value = destination;
+    select.dispatchEvent(new editor.Event("change"));
+    dialog().querySelector(".gePrimaryBtn").click();
+    const result = await until(() => operation, action + " did not reach Zotero");
+    await result;
+    return PathUtils.join(Zotero.Profile.dir, filename);
+  }
+  try {
+    const xmlPath = await choose("exportXml", "download", "流程图 α.xml");
+    assert(isDiagramXML(await IOUtils.readUTF8(xmlPath)), "Downloaded XML is not a draw.io diagram");
+    cancel = true;
+    const cancelled = await choose("exportXml", "download", "取消.xml");
+    assert(!await IOUtils.exists(cancelled), "Cancelling the file picker created a file");
+    cancel = false;
+    const png = await IOUtils.read(await choose("exportPng", "download", "流程图.png"));
+    assert(png.length > 100 && png.slice(0, 8).join() === "137,80,78,71,13,10,26,10", "Invalid PNG export");
+    await log("PASS XML, cancelled save and PNG download");
+    const pdf = await IOUtils.read(await choose("exportPdf", "download", "流程图.pdf"));
+    assert(new TextDecoder().decode(pdf.slice(0, 5)) === "%PDF-", "Invalid PDF export");
+    const launchFile = Zotero.launchFile;
+    const getTempDirectory = Zotero.getTempDirectory;
+    let launched;
+    Zotero.launchFile = path => { launched = path; };
+    Zotero.getTempDirectory = () => ({ path: Zotero.Profile.dir });
+    try {
+      await choose("exportPdf", "_blank", "PDF 预览.pdf");
+      assert(launched && PathUtils.filename(launched) === "PDF 预览.pdf" &&
+        new TextDecoder().decode((await IOUtils.read(launched)).slice(0, 5)) === "%PDF-",
+        "Opening the PDF did not pass a valid file to the PDF viewer");
+    } finally {
+      Zotero.launchFile = launchFile;
+      Zotero.getTempDirectory = getTempDirectory;
+    }
+    for (const [action, ext] of [["exportPng", "png"], ["exportSvg", "svg"], ["exportXml", "xml"], ["exportHtml", "html"]]) {
+      const filename = "导出预览." + ext;
+      await choose(action, "_blank", filename);
+      const viewer = await until(() => Services.wm.getMostRecentWindow("zotero:basicViewer"), "Missing export viewer");
+      try {
+        const doc = await until(() => {
+          const browser = viewer.document.querySelector("browser");
+          const doc = browser?.contentDocument;
+          return doc?.documentElement?.dataset.drawioPreview === "rendered" &&
+            !browser.contentPrincipal.isSystemPrincipal && doc;
+        }, action + " preview did not render");
+        assert(doc.title === filename, "Export preview lost the filename");
+        if (ext === "svg" || ext === "png") assert(doc.querySelector("img").naturalWidth > 1, ext + " has no visible image");
+        if (ext === "xml") assert(isDiagramXML(doc.querySelector("pre").textContent), "Missing XML in preview");
+        if (ext === "html") assert(doc.querySelector("#diagram svg")?.textContent.includes("Smoke article"), "Blank HTML preview");
+      } finally {
+        viewer.close();
+        session.window.focus();
+      }
+    }
+    await log("PASS PDF save/open handoff and PNG/SVG/XML/HTML export previews");
+  } finally {
+    chooseDiagramExportPath = originalPicker;
+    exportDiagram = originalExport;
   }
 }

@@ -23,7 +23,7 @@ ASSET_FOLDERS = {
 ASSET_FILES = {"index.html", "favicon.ico", "shortcuts.svg", "export-fonts.css"}
 BOOTSTRAP_SOURCES = (
     "settings/options.js", "editor-assets.js", "storage.js", "library-picker.js",
-    "diagram-preview.js", "zotero-ui.js", "editor-tab.js", "bootstrap.js",
+    "diagram-preview.js", "diagram-export.js", "zotero-ui.js", "editor-tab.js", "bootstrap.js",
 )
 EDITOR_CSP = (
     "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
@@ -106,8 +106,10 @@ def build(version=None):
                         b"mxscript('js/zotero-snapshot.js', function() {\n"
                         b"                    mxscript('js/zotero-library.js', function() {\n"
                         b"                        mxscript('js/zotero-shortcuts.js', function() {\n"
-                        b"                            mxScriptsLoaded = true;\n"
-                        b"                            checkAllLoaded();\n"
+                        b"                            mxscript('js/zotero-export.js', function() {\n"
+                        b"                                mxScriptsLoaded = true;\n"
+                        b"                                checkAllLoaded();\n"
+                        b"                            });\n"
                         b"                        });\n"
                         b"                    });\n"
                         b"                });"
@@ -119,6 +121,7 @@ def build(version=None):
             add(package, "editor/js/zotero-snapshot.js", (ROOT / "scripts/drawio-snapshot.js").read_bytes())
             add(package, "editor/js/zotero-library.js", (ROOT / "scripts/drawio-library.js").read_bytes())
             add(package, "editor/js/zotero-shortcuts.js", (ROOT / "scripts/drawio-shortcuts.js").read_bytes())
+            add(package, "editor/js/zotero-export.js", (ROOT / "scripts/drawio-export.js").read_bytes())
             add(package, "editor/styles/zotero-library.css", (ROOT / "scripts/drawio-library.css").read_bytes())
             add(package, "editor/LICENSE", license_path.read_bytes())
             add(package, "editor/UPSTREAM.txt", (

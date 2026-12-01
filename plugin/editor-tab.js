@@ -17,6 +17,8 @@ const STRINGS = {
     invalidFile: "This file is not a valid draw.io diagram.",
     readonly: "Read-only attachment",
     failed: "Could not save the diagram.",
+    exportTitle: "Export diagram",
+    exportFailed: "Could not export the diagram.",
     conflict: "The attachment changed on disk while you were editing.",
     recovered: "Recovered unsaved changes.",
     retry: "Retry save",
@@ -50,6 +52,8 @@ const STRINGS = {
     invalidFile: "该文件不是有效的 draw.io 流程图。",
     readonly: "只读附件",
     failed: "无法保存流程图。",
+    exportTitle: "导出流程图",
+    exportFailed: "无法导出流程图。",
     conflict: "编辑期间，磁盘上的附件已发生变化。",
     recovered: "已恢复未保存的更改。",
     retry: "重试保存",
@@ -184,12 +188,42 @@ class DiagramTab {
       this.ready = true;
       this.stopLoading();
       this.render(this.issue ?? (canWrite(this.file.item) ? null : "readonly"));
+      const editor = content.querySelector("iframe").contentWindow;
+      editor.document.addEventListener(EVENT_PREFIX + "edit-state", () => {
+        if (this.ready && !this.closed && this.content === content &&
+            this.window.Zotero_Tabs.selectedID === this.id) {
+          this.window.goUpdateGlobalEditMenuItems(true);
+        }
+      }, false, true);
+      editor.addEventListener("keydown", event => {
+        if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+            event.altKey || event.getModifierState("AltGraph")) return;
+        const accel = Zotero.isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+        const key = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() :
+          /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : event.key;
+        let command;
+        if (accel && key === "v") command = event.shiftKey ? "paste-plain" : "paste";
+        if (accel && !event.shiftKey && key === "c") command = "copy";
+        if (accel && !event.shiftKey && key === "x") command = "cut";
+        if (!Zotero.isMac && key === "Insert" && !event.metaKey && event.shiftKey !== accel) {
+          command = accel ? "copy" : "paste";
+        }
+        if (command && this.runEditCommand(command)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }, true);
       this.focusCanvas();
     });
     listen("autosave", event => this.change(event.detail));
     listen("save", event => {
       this.change(event.detail);
       void this.flush();
+    });
+    listen("export", event => {
+      if (this.ready) {
+        void exportDiagram(this, event.detail).catch(error => report(this.window, strings.exportFailed, error));
+      }
     });
     listen("snapshot", event => {
       const { xml, unchanged } = JSON.parse(event.detail);
@@ -205,6 +239,45 @@ class DiagramTab {
         }
       }
     });
+  }
+
+  focusedEditorDocument() {
+    if (!this.ready || this.closed || this.window.Zotero_Tabs.selectedID !== this.id ||
+        this.window.document.activeElement !== this.browser ||
+        this.browser.contentDocument !== this.content) return null;
+    const frame = this.content.querySelector("iframe");
+    return this.content.activeElement === frame ? frame?.contentDocument : null;
+  }
+
+  editCommand(event, command, doc = this.focusedEditorDocument()) {
+    if (!doc) return false;
+    const request = doc.createEvent("CustomEvent");
+    request.initCustomEvent(EVENT_PREFIX + event, false, true, command);
+    return !doc.dispatchEvent(request);
+  }
+
+  ownsEditCommands() {
+    return !this.runningEditCommand && this.editCommand("can-edit", null);
+  }
+
+  runEditCommand(command) {
+    const doc = this.focusedEditorDocument();
+    if (this.runningEditCommand || !doc) return false;
+    if (!["copy", "cut", "paste", "paste-plain"].includes(command)) {
+      return this.editCommand("run-edit", command, doc);
+    }
+    if (!this.editCommand("prepare-clipboard", command, doc)) return false;
+    this.runningEditCommand = true;
+    try {
+      const nativeCommand = "cmd_" + (command === "paste-plain" ? "paste" : command);
+      const controller = this.window.document.commandDispatcher.getControllerForCommand(nativeCommand);
+      if (!controller?.isCommandEnabled(nativeCommand)) return false;
+      controller.doCommand(nativeCommand);
+    } finally {
+      this.runningEditCommand = false;
+      this.editCommand("finish-clipboard", null, doc);
+    }
+    return true;
   }
 
   async requestLibrary(detail) {

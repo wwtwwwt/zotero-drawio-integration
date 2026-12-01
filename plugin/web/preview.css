@@ -34,6 +34,24 @@ main {
   overflow: hidden !important;
 }
 
+#diagram:has(> img), #diagram:has(> pre) {
+  overflow: auto;
+  pointer-events: auto;
+}
+
+#diagram > img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+}
+
+#diagram > pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 #status {
   grid-area: 1 / 1;
   place-self: center;

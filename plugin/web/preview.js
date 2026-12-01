@@ -68,6 +68,41 @@ window.onDrawioViewerLoad = () => {
       return;
     }
     try {
+      if (messages.mime) {
+        document.title = messages.title;
+        if (messages.mime.startsWith("image/")) {
+          const img = document.createElement("img");
+          const bytes = messages.base64 ? Uint8Array.fromBase64(messages.data) : messages.data;
+          img.alt = messages.title;
+          const url = URL.createObjectURL(new Blob([bytes], { type: messages.mime }));
+          img.onload = () => {
+            URL.revokeObjectURL(url);
+            document.documentElement.dataset.drawioPreview = "rendered";
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            showStatus(messages.failed);
+            document.documentElement.dataset.drawioPreview = "error";
+          };
+          img.src = url;
+          canvas.replaceChildren(img);
+          return;
+        }
+        if (messages.mime !== "text/html") {
+          const pre = document.createElement("pre");
+          pre.textContent = messages.data;
+          canvas.replaceChildren(pre);
+          document.documentElement.dataset.drawioPreview = "rendered";
+          return;
+        }
+        // Read only the embedded diagram. The HTML file's viewer script is
+        // normally hosted online; render its data with the bundled viewer.
+        const template = document.createElement("template");
+        template.innerHTML = messages.data;
+        const config = JSON.parse(template.content.querySelector("[data-mxgraph]").dataset.mxgraph);
+        messages.xml = config.xml;
+        messages.page = config.page;
+      }
       const xml = mxUtils.parseXml(messages.xml).documentElement;
       viewer = new GraphViewer(canvas, xml, {
         title: messages.title,
@@ -81,6 +116,9 @@ window.onDrawioViewerLoad = () => {
       svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
       // Keyboard navigation stays on the page controls.
       canvas.inert = true;
+      if (Number.isInteger(messages.page) && messages.page > 0 && messages.page < viewer.diagrams.length) {
+        viewer.selectPage(messages.page);
+      }
       updatePage();
     } catch (error) {
       console.error(error);

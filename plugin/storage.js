@@ -23,11 +23,12 @@ async function hashXML(xml) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function writeAtomic(path, text) {
+async function writeAtomic(path, data) {
   const temporary = PathUtils.join(PathUtils.parent(path),
     ".diagram-attachments-" + Services.uuid.generateUUID().toString().slice(1, -1));
   try {
-    await IOUtils.writeUTF8(path, text, { tmpPath: temporary });
+    const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+    await IOUtils.write(path, bytes, { tmpPath: temporary });
   } finally {
     await IOUtils.remove(temporary, { ignoreAbsent: true }).catch(Zotero.logError);
   }
